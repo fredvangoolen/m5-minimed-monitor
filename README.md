@@ -54,16 +54,26 @@ The *M5Stack Minimed Monitor* basically implements a clone of the Minimed 770G/7
 
   
 
-A second screen displays the "Time in range" statistics. 
+Six screens; buttons **A** and **C** go to the previous and next one, **B** is the screen's own action:
 
-A third screen will display the glucose data history graph (to do).
+| Screen | Shows | B |
+|---|---|---|
+| Home | Glucose with trend arrow and the time it was taken, active insulin, pump and sensor status, one message strip (alarm, link fault, pump banner) | |
+| Trend | The last 3 or 12 hours, with the 70-180 target range | 3 h / 12 h |
+| Last alarms | The last 10 pump alarms and alerts | next page |
+| Last 24 hours | Time in, above and below target; average | |
+| Pump & sensor | Insulin left, sensor time left and when to change it, pump battery | |
+| Device & network | WiFi, signal, addresses, last poll; then debug counters and the last polls | next page |
 
-
+Hold **A** to go home. Hold **B** on *Device & network* to erase the settings and return to setup mode (it asks first).
 
 Other features:
 
-* Pump alarm handling (with sound and text notification)
+* Pump alarms with sound and text. A new one brings up the home screen; the sound repeats every 5 minutes for as long as the alarm shows (at most 15 minutes), until you press a button.
 * Device configuration via Wifi AP
+* A PC version with the same screens, for testing: `python3 minimed-mon-pc.py --proxy <address>`
+
+The trend and the alarm list need the gateway from [carelink-home-display](https://github.com/fredvangoolen/carelink-home-display); with the original Carelink proxy those two screens say so and the rest works.
 
 
 
@@ -79,12 +89,22 @@ Any contributions are welcome to overcome these shortcomings.
 
 ## Todo list
 
-* History graph for recent glucose data
 * Integration of Carelink client (maybe)
 
 
 
 ## Installation
+
+### M5Stack Fire (UIFlow2)
+
+1. Flash the UIFlow2 firmware for the Fire with M5Burner.
+2. Copy the `res/` folder to `/flash/res/`.
+3. Copy **both** `minimed-mon.py` and `minimed_core.py` to `/flash/apps/`.
+4. To start it at power-on, `/flash/main.py` must run it: `execfile("apps/minimed-mon.py", {"__name__": "__main__"})`
+
+### M5Stack Core2 (UIFlow1)
+
+The current version runs on the Fire only. What follows is for the [original project](https://github.com/ondrej1024/m5-minimed-monitor) on a Core2.
 
 The *M5Stack Minimed Monitor* is a Micro Python application. Therefore you need to install Micro Python support on the Core2. This is done by flashing the UIFLOW (Core2) firmware using the M5Burner application. For details see the [M5Stack documentation](https://docs.m5stack.com/en/quick_start/m5core/uiflow) (chapter "Firmware burning").
 
@@ -108,7 +128,7 @@ Before using the *M5 Minimed Monitor*, there are basically 3 items which need to
 * An NTP server address and your time zone
 * The network address of the Carelink proxy
 
-When starting the *M5 Minimed Monitor* for the first time (or if Wifi connection cannot be established with the current configuration), it will automatically switch into Access Point (configuration) mode and prompt you to connect to the Wifi network "M5_MINIMED_MON" (password is `123456789`) with your mobile phone or a PC. Then you can connect to the configuration Web UI at `http://192.168.4.1`
+When starting the *M5 Minimed Monitor* for the first time, it will automatically switch into Access Point (configuration) mode and prompt you to connect to the Wifi network "M5_MINIMED_MON" (password is `123456789`) with your mobile phone or a PC. Then you can connect to the configuration Web UI at `http://192.168.4.1`
 
 ![confg webgui](img/config-webgui.png)
 
@@ -116,28 +136,28 @@ When starting the *M5 Minimed Monitor* for the first time (or if Wifi connection
 
 Once you have finished the configuration, it will be saved on the Core2s flash memory and the *M5 Minimed Monitor* will reboot. If everything went well, it starts displaying the pump data after reboot.
 
-The active configuration data can be displayed on screen #3 of the Core2, accessible via its bottom right button. On the same screen the configuration can be reset via the "Reset config" button. This will clear the configuration parameters on the flash memory and restart the Core2 in configuration mode.
+The configuration shows on the *Device & network* screen. Hold button **B** there, then confirm with **C**, to erase it and restart in configuration mode, for example for another Wifi network. When the Wifi network is only down for a while the monitor keeps trying and says *No WiFi*.
 
 
 
 ## Minimed Monitor for PC
 
-There is also an experimental version of the Minimed Monitor which runs on a PC. It has the same code base as the M5 Stack version plus some wrapper functions for the M5 Stack specific graphics API. This is very handy for testing new features and running the program directly on your desktop.
+There is also a version of the Minimed Monitor which runs on a PC. It shows the very same screens, from the shared `minimed_core.py`. This is very handy for testing new features and running the program directly on your desktop.
 
 ![pc-minimed-monitor](img/pc-minimed-monitor.png)
 
 
 
-To run this program you need Python 3 installed on your PC. You can start the program from the console typing the following command: 
+To run this program you need Python 3 with Tk installed on your PC. You can start the program from the console typing the following command: 
 
 ```
 $ python3 minimed-mon-pc.py
 ```
 
-Be sure to modify the following lines in `minimed-mon-pc.py` with the IP address where your Carelink Python Client is running:
+Set the address of your proxy with `--proxy`, or in these lines of `minimed-mon-pc.py`:
 
 ```
-proxyaddr = "0.0.0.0" # Replace with your Carelink Python Client IP address
+proxyaddr = "pi.hole"    # Replace with your proxy's IP address or name
 proxyport = 8081 
 ```
 

@@ -4,55 +4,53 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-A remote monitor for the Medtronic Minimed 770G/780G insulin pump, for caregivers of a Type-1 Diabetes patient. It polls an external **Carelink proxy** (a separately-hosted instance of the [Carelink Python Client](https://github.com/ondrej1024/carelink-python-client)'s `carelink_client_proxy.py`, providing a simple REST API) and displays glucose/pump/sensor status. There are two independent frontends sharing this data-fetching logic conceptually, but **not sharing code**:
+A remote monitor for the Medtronic Minimed 770G/780G insulin pump, for caregivers of a Type-1 Diabetes patient. It polls a **Carelink proxy** (the gateway of the sibling project `~/carelink-home-display`, a simple REST API) and displays glucose/pump/sensor status. Three files:
 
-- `minimed-mon.py` — runs on an **M5Stack Fire** device under MicroPython (UIFlow2 firmware).
-- `minimed-mon-pc.py` — a desktop clone using Tkinter, for faster iteration without physical hardware.
+- `minimed_core.py` — everything the two frontends share: fault tables, the rules for what is shown, and every screen. Runs unchanged on MicroPython and CPython.
+- `minimed-mon.py` — the **M5Stack Fire** part (MicroPython, UIFlow2): setup mode, WiFi, clock, buttons, sound, main loop.
+- `minimed-mon-pc.py` — the same screens in a Tk window, for testing without the device: a stand-in for the canvas, buttons and sound.
 
-There is no build step, package manifest, or test suite in this repo — both are single-file scripts.
+There is no build step or package manifest. `test_core.py` checks the rules in the core.
 
 ## Running
 
-**PC version** (primary way to iterate on logic/UI without a device):
+**PC version** (standard library and Tk only):
 ```
-./run-pc-monitor.sh
-# or: ./.venv/bin/python3 minimed-mon-pc.py
-```
-Dependencies (not pinned anywhere — install manually into `.venv`): `requests`, `playsound` (needs a GStreamer binding, e.g. `apt install python3-gst-1.0`, for alarm sounds on Linux).
-
-Before running, point it at your Carelink proxy by editing near the top of `minimed-mon-pc.py`:
-```python
-proxyaddr = "0.0.0.0"  # IP/hostname of your carelink_client_proxy instance
-proxyport = 8081
+./run-pc-monitor.sh                                   # the proxy set near the top of the file
+python3 minimed-mon-pc.py --proxy 192.168.1.5         # another one
+python3 minimed-mon-pc.py --file case.json            # a saved nohistory answer (patient data: never commit)
 ```
 
-**M5Stack Fire version**: deploy by copying `res/` to `/flash/res/` and `minimed-mon.py` to the device's flash (e.g. `/flash/apps/`) via a MicroPython-capable editor (Thonny, VS Code + M5Stack plugin). Requires UIFlow2 (`uiflow_micropython`) firmware. First boot (or failed WiFi) drops it into AP config mode (SSID `M5_MINIMED_MON`, password `123456789`, config UI at `http://192.168.4.1`) to set WiFi credentials, NTP server, timezone, and the proxy address/port; config is persisted as JSON at `/flash/minimed_config.json`.
+**Checks**, after any change to the core, on both (32-bit floats and missing `str` methods only show on the device):
+```
+python3 test_core.py
+uvx mpremote connect /dev/ttyUSB0 cp minimed_core.py minimed-mon.py :/flash/apps/
+uvx mpremote connect /dev/ttyUSB0 run test_core.py
+```
+With `mpremote resume` the board keeps the old `minimed_core` in `sys.modules`; reset after copying.
 
-There's no linter/formatter/test command configured — validate changes by running the PC version and, when touching Fire-specific code, by deploying and observing on real hardware.
+**M5Stack Fire**: copy `res/` to `/flash/res/`, and `minimed-mon.py` **and** `minimed_core.py` to `/flash/apps/`. `/flash/main.py` runs `apps/minimed-mon.py`. Requires UIFlow2 firmware. Without a config it opens a setup hotspot (SSID `M5_MINIMED_MON`, password `123456789`, `http://192.168.4.1`) for WiFi, NTP server, time zone and proxy; stored as JSON in `/flash/minimed_config.json`. A WiFi failure must **never** open it: that would strand a working monitor over a router restart. To get there again: hold B on the device screen and confirm.
 
 ## Architecture
 
-### `minimed-mon.py` (M5Stack Fire / UIFlow2)
+### `minimed_core.py`
 
-Everything lives in one file, in this order: fault-code tables → small widget-tracking helper classes → config/NVS/NTP/AP-mode helpers → screen/button handlers → data-formatting helpers (`time_delta`, `reservoir_level`, `time_to_calib_progress`, `sensor_age_*`) → `handle_*` update handlers → init → a single polling `while True` main loop at the bottom (no OS-level task scheduler; periodic work is done via `time.ticks_ms()`/`ticks_diff()` deadline checks each iteration, see `TIMER*_PERIOD_S` constants).
+Fault tables → constants → time → parsing → `Model` (what is known; what should be shown) → `UI` (navigation and drawing).
 
-Three logical "screens" (pump status, time-in-range stats, config/info) are emulated with `TrackedLabel`/`TrackedImage` helper classes that group widgets per screen and replay their last-known value on `show_screen(n)`, since UIFlow2's `Widgets.Image`/`Widgets.Label` draw straight to the LCD and never repaint themselves automatically. `show_screen(1)` **must** run before the NTP-sync wait at startup, or all three screens' widgets are visibly overlaid (every widget draws itself immediately at construction time).
+- **Times are integers.** The ESP32's floats are 32 bits and hold a present-day epoch only to about 2 minutes: `ms/1000` was off by up to 126 s. "utc" values are Unix epochs, "local" ones the patient's wall clock in the same form; only `Model.to_local()` converts. CareLink's `lastSG.timestamp`, `lastAlarm.dateTime` and the trend's `end` are local; `lastConduitUpdateServerDateTime` is utc.
+- **DST** comes from `clientTimeZoneName` containing "summer"; easy to get subtly wrong.
+- **The rules** (reading age, brackets, alarm window, message order) are those of `~/carelink-home-display/docs/display-messages.md`, shared with its firmware, desktop app and web page. The logic is ported from its `desktop/minimed_desktop.py`. Do not change them here alone.
+- **Fault tables** (`faultIdMapping`, `faultIdTable`) are data: extend, do not restructure. CareLink sends `"84"` for `"084"`; look up through `fault_text()`.
+- **Drawing**: each screen composes the whole 320x240 canvas and pushes it in one go. A canvas method used here for the first time must be added to `TkCanvas` in the PC version too. Avoid MicroPython gaps: no `zfill`, `strftime`, `datetime`, `min(default=)`.
+- **Screens**: home, trend, alarms, 24 h, pump & sensor, device (with debug pages). A/C = previous/next, B = the screen's own action, hold A = home, hold B on the device screen = erase settings (asks first).
 
-This file was ported from an M5Stack Core2 (UIFlow1) original to the Fire (UIFlow2) — **read the "Fire port notes" comment block at the top of the file before changing GUI, timer, HTTP, NTP, storage, or speaker code**; it documents the API mapping for every subsystem that changed (e.g. `m5stack`/`m5stack_ui` → `M5`/`Widgets`, `urequests` → `requests2`, `nvs` → a JSON config file, `@timerSch.event` → manual polling, touch-based screen dimming → physical-button-based). Getting this wrong silently reintroduces UIFlow1 APIs that don't exist on this firmware.
+### `minimed-mon.py`
 
-Fonts are limited to UIFlow2's built-in sizes (12/14/16/18/24/40/44/48) — sizes from the original design (20/22/26/28) were rounded to the nearest available one; don't assume arbitrary font sizes are available.
+Read the port notes at its top before touching GUI, HTTP, NTP or sound. Button callbacks only queue a name; the main loop handles it. Buttons do not respond during a fetch, hence the short `HTTP_TIMEOUT_S`. The device's own battery (`M5.Power`, steps of 25 %) is not the pump's (`pumpBatteryLevelPercent`).
 
-### `minimed-mon-pc.py` (desktop)
+### Data source
 
-Still emulates the **original UIFlow1** API surface locally (`M5Screen`, `M5Img`, `M5Label`, `M5Msgbox`, `timerSch`, `lcd`, `ntpclient`, `speaker` classes near the top of the file) on top of Tkinter, rather than the `M5`/`Widgets` API `minimed-mon.py` now uses post-Fire-port. **The two files have diverged and are not kept in sync automatically** — a change to data handling, alarm logic, or fault tables in one needs to be manually ported to the other if it should apply to both. Structurally it otherwise mirrors `minimed-mon.py`'s helper functions (`handle_alarm`, `handle_pumpdataupdate`, `time_to_calib_progress`, `sensor_age_*`, fault-code tables, etc.) and uses `timerSch`-driven periodic callbacks (`ttimer0/1/2`) instead of a manual polling loop.
-
-### Shared concepts across both files
-
-- **Data source**: `handle_pumpdataupdate()` polls `http://<proxyaddr>:<proxyport>/carelink/nohistory` on a timer and drives all on-screen state from the JSON response (glucose, pump battery %, reservoir level, sensor state, calibration countdown, active insulin, banner state, alarms). The proxy serving that endpoint (`carelink_client2_proxy.py`) lives in the sibling repo `~/carelink-python-client` — if a field's shape/name changes and this monitor breaks, that's where to check the actual response format, not just the upstream [carelink-python-client](https://github.com/ondrej1024/carelink-python-client) README.
-- **Fault codes**: `faultIdMapping` (raw Carelink fault ID → canonical ID, many-to-one) and `faultIdTable` (canonical ID → human-readable message) are large, mostly-static lookup tables reverse-engineered from Carelink pump alarm data — treat them as data, not something to restructure, and extend by adding entries rather than changing their shape.
-- **Alarm handling**: `handle_alarm()` — dedupes on `lastAlarmId`/`lastAlarmMsg` so a repeated alarm isn't re-announced/re-sounded every poll.
-- **DST/timezone**: handled manually via a `dstDelta` offset applied in `local_now()`/`time_delta()` rather than a timezone library (MicroPython has none) — this has had multiple regression fixes historically (see changelog at the top of `minimed-mon.py`), so treat DST edge cases here as easy to get subtly wrong.
-- **Pump battery vs. device battery**: `pumpBatteryLevelPercent` from the Carelink JSON (icon-based, `mm_batt{0,25,50,75,100,unk}.png`) is the insulin pump's own battery, distinct from `M5.Power.getBatteryLevel()`, which reads the M5Stack Fire's own battery via its IP5306 PMIC (stepped 0/25/50/75/100 readout, not a continuous fuel gauge) — don't conflate the two when working on battery display code.
+`/carelink/nohistory` every minute; `/carelink/trend12h` (404: `/carelink/trend`) when the phone has uploaded something new. The contract is in `~/carelink-home-display/CLAUDE.md`. The older proxy in `~/carelink-python-client` works too, without trend and alarm list.
 
 ## Investigated: direct-to-Carelink from the M5 device (skip the proxy)
 
