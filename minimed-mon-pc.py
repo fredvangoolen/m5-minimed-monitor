@@ -216,7 +216,9 @@ class App:
       def work():
          # Fetch here, hand the model the answers in the window's thread
          t0, answers = time.monotonic(), {}
-         for path in (core.API_DATA, core.API_TREND, ""):
+         for path in (core.API_DATA, core.API_TREND12H, core.API_TREND, ""):
+            if path == core.API_TREND and answers[core.API_TREND12H][0] != 404:
+               continue
             answers[path] = self.http_get(path)
             if answers[path][0] != 200 and path == core.API_DATA:
                break

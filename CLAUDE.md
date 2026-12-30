@@ -50,7 +50,7 @@ Read the port notes at its top before touching GUI, HTTP, NTP or sound. Button c
 
 ### Data source
 
-`/carelink/nohistory` every minute; `/carelink/trend12h` when the phone has uploaded something new. The contract is in `~/carelink-home-display/CLAUDE.md`. The older proxy in `~/carelink-python-client` works too, without trend and alarm list.
+`/carelink/nohistory` every minute; `/carelink/trend12h` (404: `/carelink/trend`) when the phone has uploaded something new. The contract is in `~/carelink-home-display/CLAUDE.md`. The older proxy in `~/carelink-python-client` works too, without trend and alarm list.
 
 ## Investigated: direct to CareLink, without the proxy
 

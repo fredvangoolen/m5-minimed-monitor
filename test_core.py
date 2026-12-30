@@ -38,7 +38,7 @@ def model(doc=None, m=None, trend=None):
    def http_get(path):
       if path == core.API_DATA:
          return (0, b"", {}) if doc is None else (200, json.dumps(doc), {})
-      if path == core.API_TREND and trend:
+      if path == core.API_TREND12H and trend:
          return 200, json.dumps(trend), {}
       if path == "":
          return 200, "Valid token required", {}
@@ -151,9 +151,9 @@ def test_trend():
    eq((core.trend_scale(0, 0), core.trend_scale(55, 310)), ((60, 200), (40, 320)))
    t = {"end": "2026-12-30T14:29:00", "step": 300, "sg": [100]*143 + [140]}
    m = model(case(0), trend=t)         # a reading no poll here saw
-   eq((len(m.trend["sg"]), m.shown()[0]), (144, "[140]"))
-   eq(core.parse_trend(json.dumps(dict(t, sg=[1]*36))), None)
-   eq(core.parse_trend("nope"), None)
+   eq((m.trend["long"], m.shown()[0]), (True, "[140]"))
+   eq(core.parse_trend(json.dumps(dict(t, sg=[1]*36)), 36)["sg"][107:109], [0, 1])
+   eq(core.parse_trend("nope", 36), None)
 
 
 class NullCanvas:
