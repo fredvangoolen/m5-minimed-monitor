@@ -52,10 +52,29 @@ Read the port notes at its top before touching GUI, HTTP, NTP or sound. Button c
 
 `/carelink/nohistory` every minute; `/carelink/trend12h` when the phone has uploaded something new. The contract is in `~/carelink-home-display/CLAUDE.md`. The older proxy in `~/carelink-python-client` works too, without trend and alarm list.
 
-## Investigated: direct-to-Carelink from the M5 device (skip the proxy)
+## Investigated: direct to CareLink, without the proxy
 
-Explored (2026-08-21) whether `minimed-mon.py` could import `carelink_client2.py` directly and poll Medtronic's Carelink Cloud from the M5Stack Fire itself, dropping the LAN-hosted proxy dependency for true anywhere-with-WiFi portability. **Conclusion: not fully achievable, and not worth attempting as a rewrite.**
+**Status (2026-12-30): feasible, not started.** This replaces the 2026-08-21 conclusion ("not worth attempting"). The first login must still happen on a PC (Firefox, a human, a reCAPTCHA, an RSA key and CSR); after that the Fire could renew the token and poll CareLink itself.
 
-The blocker isn't the ongoing polling — `carelink_client2.py`'s runtime calls (refresh token, fetch data) are plain HTTPS REST, and UIFlow2's `requests2` does support HTTPS. The blocker is **token bootstrap**: `carelink_carepartner_api_login.py` (in `~/carelink-python-client`) drives a real Firefox browser via Selenium through Medtronic's OAuth/social-login flow, requires a **human to solve a reCAPTCHA**, and generates a 2048-bit RSA keypair + X.509 CSR for Medtronic's device-registration step. None of that can run on ESP32 MicroPython — no browser, no CAPTCHA-solving on this hardware, no CSR/X.509 tooling. Even the proxy's own "recover without redeploy" web GUI (`carelink_client2_proxy.py`'s `do_POST`) just accepts a *pasted* `logindata.json` produced by that same PC+Selenium flow — the whole project already assumes a PC is needed periodically for auth, so there's no shortcut being carried unused.
+**Measured on the Fire**, with the public discovery document only, no credentials:
 
-A hybrid is technically possible — bootstrap/re-auth stays a manual PC+Selenium step, but the device polls Medtronic directly once it has a token, so it isn't tied to a specific LAN. That would still require porting ~300 lines of `carelink_client2.py` logic to MicroPython, verifying ESP32 mbedTLS behaves against three separate Medtronic hosts, and storing a live CareLink account session in flash on a small, physically-loseable device (a materially bigger exposure than the WiFi password already stored there today). Not pursued given the effort and the fact that it doesn't remove the human/PC dependency, just makes it rarer.
+- TLS to `clcloud.minimed.eu`: handshake 514-554 ms, 3 of 3 worked; the 21 KB document took another 0.4-0.5 s. Internal heap stayed above 100 KB free.
+- `json.loads` of a synthetic 132 KB answer: 884 ms. The real full answer was 133 KB (`/carelink/nohistory` is 4 KB). About 3.7 MB of heap free.
+
+**Not tested:** certificate verification (the test used `CERT_NONE`; a real version must verify), the SSO/token host and the other CareLink hosts, token refresh, fetching real data, and TLS while the full app runs. Buttons will not respond during a fetch, probably some seconds every 5 minutes.
+
+**Constraints**
+
+- One live session per care-partner account, and the refresh token rotates: the Fire and the gateway cannot share a login. Running both needs a second care-partner account (not checked whether one can be created).
+- The refresh token expires after about a week unused: a Fire left off that long needs a new PC login. Otherwise the sibling's runbook expects a renewal about twice a year.
+- Power loss while saving a rotated token can lose the login: write a temporary file, then rename.
+- A live CareLink login would sit unencrypted in flash on a small, easily lost device.
+- The gateway also feeds the Core Ink display and keeps the history and alarm log. CareLink itself holds only 24 hours.
+
+**Proposal:** a second data source next to the gateway, chosen in setup: the gateway at home, CareLink directly elsewhere. Not worth it if the Fire is only used at home.
+
+**Next steps**
+
+1. Decide on the second care-partner account.
+2. A small test on the Fire: load a `logindata.json`, refresh, fetch once, with certificates verified. Never use the gateway's own login for this: it would end the gateway's session.
+3. If that works, port `proxy/carelink_client2.py` and, from `proxy/carelink_client2_proxy.py`, `get_essential_data`, `get_trend_data`, the alarm list and the retry rules (all in `~/carelink-home-display`). Mind that code's AGPL-3.0 licence.
