@@ -59,7 +59,7 @@ Six screens; buttons **A** and **C** go to the previous and next one, **B** is t
 | Screen | Shows | B |
 |---|---|---|
 | Home | Glucose with trend arrow and the time it was taken, active insulin, pump and sensor status, one message strip (alarm, link fault, pump banner) | |
-| Trend | The last 3 or 12 hours, with the 70-180 target range | 3 h / 12 h |
+| Trend | The last 12 hours, with the 70-180 target range | |
 | Last alarms | The last 10 pump alarms and alerts | next page |
 | Last 24 hours | Time in, above and below target; average | |
 | Pump & sensor | Insulin left, sensor time left and when to change it, pump battery | |

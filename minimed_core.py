@@ -269,12 +269,12 @@ STATS_SUM_TOLERANCE = 2
 RSSI_GOOD_DBM      = -67
 TIME_VALID_EPOCH   = 1700000000
 
-TREND_SLOTS     = 36          # /carelink/trend, 3 hours
-TREND_SLOTS_12H = 144         # /carelink/trend12h; its last 36 are the 3 hours
+TREND_HOURS     = 12          # /carelink/trend12h
+TREND_SLOTS     = 144
 TREND_STEP_S    = 300
 POLL_HISTORY    = 8
 
-API_DATA, API_TREND, API_TREND12H = "carelink/nohistory", "carelink/trend", "carelink/trend12h"
+API_DATA, API_TREND = "carelink/nohistory", "carelink/trend12h"
 NEED_LOGIN_MARKER = "Valid token required"
 
 LINK_OK, LINK_NO_SENSOR, LINK_PROXY_NO_DATA, LINK_PROXY_LOGIN, LINK_NO_PROXY, LINK_NO_WIFI = range(6)
@@ -463,17 +463,16 @@ def parse(doc):
    return s
 
 
-def parse_trend(body, nslots):
-   """-> {"end": local, "sg": [144 ints, oldest first, 0 = none], "long": bool} or None"""
+def parse_trend(body):
+   """-> {"end": local, "sg": [144 ints, oldest first, 0 = none]} or None"""
    try:
       doc = json.loads(body)
    except ValueError:
       return None
    sgs, end = get(doc, "sg"), parse_stamp(get(doc, "end"))
-   if get(doc, "step") != TREND_STEP_S or not isinstance(sgs, list) or len(sgs) != nslots or not end:
+   if get(doc, "step") != TREND_STEP_S or not isinstance(sgs, list) or len(sgs) != TREND_SLOTS or not end:
       return None
-   return {"end": end, "long": nslots == TREND_SLOTS_12H,
-           "sg": [0]*(TREND_SLOTS_12H - nslots) + [int(v) if num(v, 0) > 0 else 0 for v in sgs]}
+   return {"end": end, "sg": [int(v) if num(v, 0) > 0 else 0 for v in sgs]}
 
 
 def alarm_key(a):
@@ -567,12 +566,8 @@ class Model:
       self._note(LINK_OK if self.state["sg"] else LINK_NO_SENSOR)
 
    def _fetch_trend(self, http_get):
-      status, body, headers = http_get(API_TREND12H)
-      n = TREND_SLOTS_12H
-      if status == 404:        # a proxy without the 12-hour URL
-         status, body, headers = http_get(API_TREND)
-         n = TREND_SLOTS
-      t = parse_trend(body, n) if status == 200 else None
+      status, body, headers = http_get(API_TREND)
+      t = parse_trend(body) if status == 200 else None
       if t:                    # a failed fetch keeps the previous trend
          self.set_trend(t)
 
@@ -793,7 +788,6 @@ class UI:
       self.m, self.g, self.fonts, self.res = model, g, fonts, res_dir
       self.info, self.debug = info, debug
       self.screen = SCREEN_HOME
-      self.trend_hours = 3
       self.alarm_top = self.alarm_next = 0
       self.device_page = 0
       self.confirm = False     # the "erase settings?" question is up
@@ -816,8 +810,6 @@ class UI:
          self.go((self.screen - 1) % SCREEN_COUNT)
       elif name == "C":
          self.go((self.screen + 1) % SCREEN_COUNT)
-      elif self.screen == SCREEN_TREND:
-         self.trend_hours = 12 if self.trend_hours == 3 else 3
       elif self.screen == SCREEN_ALARMS:
          self.alarm_top = self.alarm_next     # 0 after the last page
       elif self.screen == SCREEN_DEVICE:
@@ -995,8 +987,7 @@ class UI:
 
    def draw_trend(self):
       m, g = self.m, self.g
-      hours = self.trend_hours
-      self.header("Last %d hours" % hours)
+      self.header("Last %d hours" % TREND_HOURS)
       text, sg, current = m.shown()
       self.text(text, 215, 3, 18, glucose_color(sg), "center")
       x0, x1, y0, y1 = 8, 278, 34, 200
@@ -1004,13 +995,12 @@ class UI:
       # The window ends NOW, so a line that stops short means no readings since
       t = m.trend
       wend = m.local_now() if m.clock_ok() else t["end"] if t else 0
-      span = hours*3600
+      span = TREND_HOURS*3600
       wstart = wend - span
-      have = t is not None and (t["long"] or hours == 3)
       points = []           # (local, value) of every slot in the window, 0 = none
-      if have:
+      if t:
          for i, v in enumerate(t["sg"]):
-            at = t["end"] - (TREND_SLOTS_12H - 1 - i)*TREND_STEP_S
+            at = t["end"] - (TREND_SLOTS - 1 - i)*TREND_STEP_S
             if wstart <= at <= wend:
                points.append((at, v))
       vals = [v for at, v in points if v]
@@ -1039,7 +1029,7 @@ class UI:
             x = xm(h)
             g.drawLine(x, y1, x, y1 + 4, GREY)
             hour = h//3600 % 24
-            if hours == 3 or hour % 3 == 0:
+            if hour % 2 == 0:
                self.text("%02d" % hour, min(max(x, 14), x1 - 6), y1 + 5, 14, GREY, "center")
             h += 3600
 
@@ -1060,9 +1050,9 @@ class UI:
          g.fillCircle(last[0], last[1], 6, BLACK)
          g.fillCircle(last[0], last[1], 4, last[2])
       if not vals:
-         self.text("No trend from proxy" if not t else "Proxy sends 3 h only" if not have
-                   else "No readings in %d h" % hours, (x0 + x1)//2, 95, 18, WHITE, "center")
-      self.footer("12 h" if hours == 3 else "3 h")
+         self.text("No trend from proxy" if not t else "No readings in %d h" % TREND_HOURS,
+                   (x0 + x1)//2, 95, 18, WHITE, "center")
+      self.footer()
 
    def draw_alarms(self):
       self.header("Last alarms")
